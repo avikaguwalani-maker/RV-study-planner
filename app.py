@@ -4,7 +4,7 @@ from datetime import date, timedelta, datetime
 
 
 # ============================================================
-# PAGE SETUP
+# PAGE
 # ============================================================
 
 st.set_page_config(
@@ -15,26 +15,22 @@ st.set_page_config(
 
 
 # ============================================================
-# SUPABASE CONNECTION
+# SUPABASE
 # ============================================================
 
 @st.cache_resource
 def get_supabase():
 
-    url = st.secrets["SUPABASE_URL"]
-    key = st.secrets["SUPABASE_KEY"]
+    try:
+        return create_client(
+            st.secrets["SUPABASE_URL"],
+            st.secrets["SUPABASE_KEY"]
+        )
+    except Exception:
+        return None
 
-    return create_client(url, key)
 
-
-try:
-
-    supabase = get_supabase()
-
-except Exception as e:
-
-    st.error("RV couldn't connect to Supabase.")
-    st.stop()
+supabase = get_supabase()
 
 
 # ============================================================
@@ -42,6 +38,8 @@ except Exception as e:
 # ============================================================
 
 defaults = {
+
+    "setup_step": 1,
 
     "profile": None,
 
@@ -51,10 +49,12 @@ defaults = {
 
     "current_day": 1,
 
+    "student_name": "",
+
     "background": "White",
 
     "start_time": datetime.strptime(
-        "04:00 PM",
+        "4:00 PM",
         "%I:%M %p"
     ).time(),
 
@@ -68,7 +68,7 @@ defaults = {
 
     "rv_question": "",
 
-    "show_topic_form": True
+    "topic_form_number": 1
 
 }
 
@@ -76,7 +76,6 @@ defaults = {
 for key, value in defaults.items():
 
     if key not in st.session_state:
-
         st.session_state[key] = value
 
 
@@ -88,43 +87,36 @@ themes = {
 
     "White": {
         "background": "#ffffff",
-        "card": "#ffffff",
         "text": "#222222"
     },
 
     "Pink": {
         "background": "#fff4fa",
-        "card": "#ffffff",
         "text": "#222222"
     },
 
     "Blue": {
         "background": "#f2f7ff",
-        "card": "#ffffff",
         "text": "#222222"
     },
 
     "Green": {
         "background": "#f2fff6",
-        "card": "#ffffff",
         "text": "#222222"
     },
 
     "Yellow": {
         "background": "#fffdf0",
-        "card": "#ffffff",
         "text": "#222222"
     },
 
     "Orange": {
         "background": "#fff7ef",
-        "card": "#ffffff",
         "text": "#222222"
     },
 
     "Black": {
         "background": "#111111",
-        "card": "#1e1e1e",
         "text": "#ffffff"
     }
 }
@@ -137,7 +129,7 @@ theme = themes.get(
 
 
 # ============================================================
-# STYLING
+# STYLE
 # ============================================================
 
 st.markdown(
@@ -157,8 +149,7 @@ st.markdown(
 
     .rv-subtitle {{
         font-size: 19px;
-        opacity: 0.75;
-        margin-top: 0;
+        opacity: 0.7;
     }}
 
     </style>
@@ -168,61 +159,54 @@ st.markdown(
 
 
 # ============================================================
-# TIME FUNCTIONS
+# TIME
 # ============================================================
+
+def format_time(minutes):
+
+    minutes = minutes % (24 * 60)
+
+    hour = minutes // 60
+    minute = minutes % 60
+
+    suffix = "AM"
+
+    if hour >= 12:
+        suffix = "PM"
+
+    display_hour = hour % 12
+
+    if display_hour == 0:
+        display_hour = 12
+
+    return f"{display_hour}:{minute:02d} {suffix}"
+
 
 def time_to_minutes(t):
 
     return t.hour * 60 + t.minute
 
 
-def format_time(total_minutes):
-
-    total_minutes %= 24 * 60
-
-    hour = total_minutes // 60
-
-    minute = total_minutes % 60
-
-    suffix = "AM"
-
-    if hour >= 12:
-
-        suffix = "PM"
-
-    display_hour = hour % 12
-
-    if display_hour == 0:
-
-        display_hour = 12
-
-    return f"{display_hour}:{minute:02d} {suffix}"
-
-
 # ============================================================
-# BREAK SYSTEM
+# BREAKS
 # ============================================================
 
-def calculate_break(study_minutes):
+def get_break_minutes(total_study):
 
     if st.session_state.break_mode == "Custom":
 
         return st.session_state.custom_break_minutes
 
-    if study_minutes < 60:
-
+    if total_study <= 60:
         return 10
 
-    if study_minutes < 120:
-
+    if total_study <= 120:
         return 10
 
-    if study_minutes < 180:
-
+    if total_study <= 180:
         return 15
 
-    if study_minutes < 240:
-
+    if total_study <= 240:
         return 15
 
     return 20
@@ -232,360 +216,307 @@ def calculate_break(study_minutes):
 # PRIORITY
 # ============================================================
 
-def calculate_score(topic):
+def score_topic(topic):
 
     score = 0
 
-    exam_date = topic.get("exam_date")
-
-    if exam_date:
+    if topic.get("exam_date"):
 
         days_left = (
-            exam_date - date.today()
+            topic["exam_date"]
+            - date.today()
         ).days
 
         if days_left <= 3:
-
             score += 10
 
         elif days_left <= 7:
-
             score += 8
 
         elif days_left <= 14:
-
             score += 6
 
         elif days_left <= 30:
-
             score += 4
 
         else:
-
             score += 2
 
-
-    confidence = topic.get(
+    score += 6 - topic.get(
         "confidence",
         3
     )
 
-    score += 6 - confidence
-
-    missed = topic.get(
+    score += topic.get(
         "missed_sessions",
         0
-    )
-
-    score += missed * 2
-
-    if topic.get("last_completed") is False:
-
-        score += 3
+    ) * 2
 
     return score
 
 
-def get_priority(score):
+def priority(score):
 
     if score >= 10:
-
         return "HIGH"
 
-    elif score >= 6:
-
+    if score >= 6:
         return "MEDIUM"
 
     return "LOW"
 
 
 # ============================================================
-# LOAD PROFILE
+# DATABASE HELPERS
 # ============================================================
 
-def load_profile(full_name):
+def find_profile(name):
+
+    if supabase is None:
+        return None
 
     try:
 
-        response = (
+        result = (
             supabase
             .table("rv_profiles")
             .select("*")
-            .eq("name", full_name)
+            .eq("name", name)
             .limit(1)
             .execute()
         )
 
-        if response.data:
-
-            return response.data[0]
-
-        return None
+        if result.data:
+            return result.data[0]
 
     except Exception:
+        pass
 
-        return None
-
-
-# ============================================================
-# LOAD TOPICS
-# ============================================================
-
-def load_topics(profile_id):
-
-    try:
-
-        response = (
-            supabase
-            .table("rv_topics")
-            .select("*")
-            .eq("profile_id", profile_id)
-            .order("created_at")
-            .execute()
-        )
-
-        return response.data or []
-
-    except Exception:
-
-        return []
+    return None
 
 
-# ============================================================
-# LOAD PROGRESS
-# ============================================================
+def save_profile_to_database():
 
-def load_progress(profile_id):
-
-    try:
-
-        response = (
-            supabase
-            .table("rv_progress")
-            .select("*")
-            .eq("profile_id", profile_id)
-            .order("day_number")
-            .execute()
-        )
-
-        return response.data or []
-
-    except Exception:
-
-        return []
-
-
-# ============================================================
-# CREATE / UPDATE PROFILE
-# ============================================================
-
-def save_profile():
-
-    name = st.session_state.full_name_input.strip()
-
-    if not name:
-
-        st.warning(
-            "Please enter your full name."
-        )
-
+    if supabase is None:
         return
 
-    existing = load_profile(name)
-
-    profile_data = {
-
-        "name": name,
-
-        "background":
-            st.session_state.background,
-
-        "start_time":
-            st.session_state.start_time.strftime(
-                "%I:%M %p"
-            ),
-
-        "break_mode":
-            st.session_state.break_mode.lower(),
-
-        "custom_break_minutes":
-            st.session_state.custom_break_minutes
-
-    }
-
     try:
+
+        existing = find_profile(
+            st.session_state.student_name
+        )
+
+        data = {
+
+            "name":
+                st.session_state.student_name,
+
+            "background":
+                st.session_state.background,
+
+            "start_time":
+                st.session_state.start_time.strftime(
+                    "%I:%M %p"
+                ),
+
+            "break_mode":
+                st.session_state.break_mode.lower(),
+
+            "custom_break_minutes":
+                st.session_state.custom_break_minutes
+
+        }
 
         if existing:
 
-            response = (
+            (
                 supabase
                 .table("rv_profiles")
-                .update(profile_data)
+                .update(data)
                 .eq("id", existing["id"])
                 .execute()
             )
 
-            profile = response.data[0]
+            st.session_state.profile = existing
 
         else:
 
-            response = (
+            result = (
                 supabase
                 .table("rv_profiles")
-                .insert(profile_data)
+                .insert(data)
                 .execute()
             )
 
-            profile = response.data[0]
+            if result.data:
 
-        st.session_state.profile = profile
+                st.session_state.profile = (
+                    result.data[0]
+                )
 
-        st.session_state.topics = load_topics(
-            profile["id"]
+    except Exception:
+        pass
+
+
+def load_topics():
+
+    if not st.session_state.profile:
+        return
+
+    if supabase is None:
+        return
+
+    try:
+
+        result = (
+            supabase
+            .table("rv_topics")
+            .select("*")
+            .eq(
+                "profile_id",
+                st.session_state.profile["id"]
+            )
+            .order("created_at")
+            .execute()
+        )
+
+        st.session_state.topics = (
+            result.data or []
+        )
+
+    except Exception:
+        pass
+
+
+def load_progress():
+
+    if not st.session_state.profile:
+        return
+
+    if supabase is None:
+        return
+
+    try:
+
+        result = (
+            supabase
+            .table("rv_progress")
+            .select("*")
+            .eq(
+                "profile_id",
+                st.session_state.profile["id"]
+            )
+            .order("day_number")
+            .execute()
         )
 
         st.session_state.progress_history = (
-            load_progress(profile["id"])
+            result.data or []
         )
 
-        st.session_state.current_day = (
-            profile.get("current_day", 1)
-            or 1
-        )
-
-        st.success(
-            f"Welcome back, {name}! ✦"
-        )
-
-        st.rerun()
-
-    except Exception as e:
-
-        st.error(
-            "RV couldn't save your profile to Supabase."
-        )
+    except Exception:
+        pass
 
 
 # ============================================================
 # SAVE TOPIC
 # ============================================================
 
-def save_topic():
+def add_topic(
+    subject,
+    topic_name,
+    confidence,
+    exam_date
+):
 
-    profile = st.session_state.profile
+    # Always keep the topic locally first.
+    new_topic = {
 
-    if not profile:
+        "id":
+            f"local_{len(st.session_state.topics)}_"
+            f"{datetime.now().timestamp()}",
 
-        return
+        "profile_id":
+            st.session_state.profile.get("id")
+            if st.session_state.profile
+            else None,
 
-    subject = (
-        st.session_state.subject_input
-        .strip()
+        "subject":
+            subject,
+
+        "topic":
+            topic_name,
+
+        "confidence":
+            confidence,
+
+        "exam_date":
+            exam_date,
+
+        "last_studied":
+            None,
+
+        "last_completed":
+            None,
+
+        "review_count":
+            0,
+
+        "missed_sessions":
+            0
+
+    }
+
+    if supabase is not None and st.session_state.profile:
+
+        try:
+
+            result = (
+                supabase
+                .table("rv_topics")
+                .insert({
+
+                    "profile_id":
+                        st.session_state.profile["id"],
+
+                    "subject":
+                        subject,
+
+                    "topic":
+                        topic_name,
+
+                    "confidence":
+                        confidence,
+
+                    "exam_date":
+                        str(exam_date),
+
+                    "last_studied":
+                        None,
+
+                    "last_completed":
+                        None,
+
+                    "review_count":
+                        0,
+
+                    "missed_sessions":
+                        0
+
+                })
+                .execute()
+            )
+
+            if result.data:
+
+                new_topic = result.data[0]
+
+        except Exception:
+            pass
+
+    st.session_state.topics.append(
+        new_topic
     )
-
-    topic_name = (
-        st.session_state.topic_input
-        .strip()
-    )
-
-    if not subject or not topic_name:
-
-        st.warning(
-            "Please enter both a subject and a topic."
-        )
-
-        return
-
-    try:
-
-        topic_data = {
-
-            "profile_id":
-                profile["id"],
-
-            "subject":
-                subject,
-
-            "topic":
-                topic_name,
-
-            "confidence":
-                st.session_state.topic_confidence,
-
-            "exam_date":
-                str(st.session_state.topic_exam_date),
-
-            "last_studied":
-                None,
-
-            "last_completed":
-                None,
-
-            "review_count":
-                0,
-
-            "missed_sessions":
-                0
-
-        }
-
-        supabase \
-            .table("rv_topics") \
-            .insert(topic_data) \
-            .execute()
-
-        st.session_state.topics = load_topics(
-            profile["id"]
-        )
-
-        st.session_state.subject_input = ""
-
-        st.session_state.topic_input = ""
-
-        st.session_state.topic_confidence = 3
-
-        st.success(
-            f"Added {topic_name}! ✦"
-        )
-
-        st.session_state.show_topic_form = False
-
-        st.rerun()
-
-    except Exception:
-
-        st.error(
-            "RV couldn't save this topic."
-        )
-
-
-# ============================================================
-# DELETE TOPIC
-# ============================================================
-
-def delete_topic(topic_id):
-
-    try:
-
-        (
-            supabase
-            .table("rv_topics")
-            .delete()
-            .eq("id", topic_id)
-            .execute()
-        )
-
-        st.session_state.topics = load_topics(
-            st.session_state.profile["id"]
-        )
-
-        st.rerun()
-
-    except Exception:
-
-        st.error(
-            "RV couldn't remove this topic."
-        )
 
 
 # ============================================================
@@ -594,163 +525,123 @@ def delete_topic(topic_id):
 
 def save_progress(topic, result):
 
-    profile = st.session_state.profile
+    # Update local memory first.
 
-    try:
-
-        progress_data = {
-
-            "profile_id":
-                profile["id"],
-
-            "topic_id":
-                topic["id"],
-
-            "day_number":
-                st.session_state.current_day,
-
-            "result":
-                result,
-
-            "progress_date":
-                str(date.today())
-
-        }
-
-        supabase \
-            .table("rv_progress") \
-            .insert(progress_data) \
-            .execute()
-
-        # Update topic memory
-
-        update_data = {}
-
-        if result == "Completed":
-
-            update_data = {
-
-                "last_studied":
-                    str(date.today()),
-
-                "last_completed":
-                    True,
-
-                "review_count":
-                    topic.get(
-                        "review_count",
-                        0
-                    ) + 1,
-
-                "missed_sessions":
-                    0
-
-            }
-
-        elif result == "Partially completed":
-
-            update_data = {
-
-                "last_studied":
-                    str(date.today()),
-
-                "last_completed":
-                    False,
-
-                "missed_sessions":
-                    topic.get(
-                        "missed_sessions",
-                        0
-                    ) + 1
-
-            }
-
-        else:
-
-            update_data = {
-
-                "last_completed":
-                    False,
-
-                "missed_sessions":
-                    topic.get(
-                        "missed_sessions",
-                        0
-                    ) + 1
-
-            }
-
-        (
-            supabase
-            .table("rv_topics")
-            .update(update_data)
-            .eq("id", topic["id"])
-            .execute()
-        )
-
-        st.session_state.topics = load_topics(
-            profile["id"]
-        )
-
-        st.session_state.progress_history = (
-            load_progress(profile["id"])
-        )
-
-        st.success(
-            "Saved to RV's memory! ✦"
-        )
-
-        st.rerun()
-
-    except Exception:
-
-        st.error(
-            "RV couldn't save this progress."
-        )
-
-
-# ============================================================
-# COMPLETE DAY
-# ============================================================
-
-def complete_day():
-
-    new_day = (
-        st.session_state.current_day + 1
+    topic["last_studied"] = (
+        str(date.today())
+        if result != "Not studied"
+        else topic.get("last_studied")
     )
 
+    if result == "Completed":
+
+        topic["last_completed"] = True
+
+        topic["review_count"] = (
+            topic.get("review_count", 0)
+            + 1
+        )
+
+        topic["missed_sessions"] = 0
+
+    elif result == "Partially completed":
+
+        topic["last_completed"] = False
+
+        topic["missed_sessions"] = (
+            topic.get("missed_sessions", 0)
+            + 1
+        )
+
+    else:
+
+        topic["last_completed"] = False
+
+        topic["missed_sessions"] = (
+            topic.get("missed_sessions", 0)
+            + 1
+        )
+
+    entry = {
+
+        "topic_id":
+            topic["id"],
+
+        "day_number":
+            st.session_state.current_day,
+
+        "result":
+            result,
+
+        "progress_date":
+            str(date.today())
+
+    }
+
+    st.session_state.progress_history.append(
+        entry
+    )
+
+    # Try permanent save.
+
+    if supabase is None:
+        return
+
+    if not st.session_state.profile:
+        return
+
     try:
 
-        (
-            supabase
-            .table("rv_profiles")
-            .update({
-                "current_day": new_day
-            })
-            .eq(
+        if not str(topic["id"]).startswith("local_"):
+
+            supabase.table(
+                "rv_progress"
+            ).insert({
+
+                "profile_id":
+                    st.session_state.profile["id"],
+
+                "topic_id":
+                    topic["id"],
+
+                "day_number":
+                    st.session_state.current_day,
+
+                "result":
+                    result,
+
+                "progress_date":
+                    str(date.today())
+
+            }).execute()
+
+            supabase.table(
+                "rv_topics"
+            ).update({
+
+                "last_studied":
+                    topic["last_studied"],
+
+                "last_completed":
+                    topic["last_completed"],
+
+                "review_count":
+                    topic["review_count"],
+
+                "missed_sessions":
+                    topic["missed_sessions"]
+
+            }).eq(
                 "id",
-                st.session_state.profile["id"]
-            )
-            .execute()
-        )
-
-        st.session_state.current_day = new_day
-
-        st.success(
-            f"Welcome to Day {new_day}! ✦"
-        )
-
-        st.rerun()
+                topic["id"]
+            ).execute()
 
     except Exception:
-
-        st.error(
-            "RV couldn't move to the next day."
-        )
+        pass
 
 
 # ============================================================
-# BUILD PLAN
+# PLAN
 # ============================================================
 
 def build_plan(
@@ -759,18 +650,6 @@ def build_plan(
     start_minutes
 ):
 
-    working_topics = []
-
-    for topic in topics:
-
-        copy = topic.copy()
-
-        copy["score"] = calculate_score(
-            copy
-        )
-
-        working_topics.append(copy)
-
     plan = []
 
     for day_number, available in enumerate(
@@ -778,24 +657,28 @@ def build_plan(
         start=1
     ):
 
-        sessions = []
-
         remaining = available
 
         current_time = start_minutes
 
+        sessions = []
+
+        ranked = sorted(
+            topics,
+            key=score_topic,
+            reverse=True
+        )
+
+        topic_index = 0
+
         while remaining >= 25:
 
-            working_topics.sort(
-                key=lambda x: x["score"],
-                reverse=True
-            )
-
-            if not working_topics:
-
+            if not ranked:
                 break
 
-            topic = working_topics[0]
+            topic = ranked[
+                topic_index % len(ranked)
+            ]
 
             session_length = min(
                 50,
@@ -814,8 +697,8 @@ def build_plan(
                     session_length,
 
                 "priority":
-                    get_priority(
-                        topic["score"]
+                    priority(
+                        score_topic(topic)
                     )
 
             })
@@ -824,18 +707,19 @@ def build_plan(
 
             current_time += session_length
 
-            topic["score"] = max(
-                1,
-                topic["score"] - 3
-            )
+            topic_index += 1
 
             if remaining >= 25:
 
-                current_break = calculate_break(
-                    available
+                break_length = (
+                    get_break_minutes(
+                        available
+                    )
                 )
 
-                current_time += current_break
+                current_time += (
+                    break_length
+                )
 
         plan.append({
 
@@ -854,69 +738,41 @@ def build_plan(
 # ASK RV
 # ============================================================
 
-def local_rv_coach(question):
+def ask_rv(question):
 
     topics = st.session_state.topics
 
     name = (
-        st.session_state.profile["name"]
-        if st.session_state.profile
-        else "there"
+        st.session_state.student_name
+        or "there"
     )
 
     if not topics:
 
         return (
             f"Hey {name}! ✦ "
-            "Add some topics first and "
-            "I'll help you plan."
+            "Add some topics first."
         )
+
+    q = question.lower()
 
     ranked = sorted(
         topics,
-        key=calculate_score,
+        key=score_topic,
         reverse=True
     )
 
-    top_topic = ranked[0]
-
     weakest = min(
         topics,
-        key=lambda x: x.get(
-            "confidence",
-            3
-        )
+        key=lambda x:
+            x.get("confidence", 3)
     )
 
     closest = min(
         topics,
         key=lambda x:
-            x.get("exam_date")
-            or date.max
+            x.get("exam_date") or date.max
     )
-
-    q = question.lower()
-
-    if (
-        "what should i study"
-        in q
-        or "study today"
-        in q
-        or "study first"
-        in q
-    ):
-
-        return f"""
-### ✦ {name}, I'd start here:
-
-**{top_topic['subject']} — {top_topic['topic']}**
-
-Priority: **{get_priority(calculate_score(top_topic))}**
-
-Confidence: **{top_topic['confidence']}/5**
-
-I'd give this a focused 40–50 minute session.
-"""
 
     if (
         "weakest" in q
@@ -929,9 +785,6 @@ I'd give this a focused 40–50 minute session.
 **{weakest['subject']} — {weakest['topic']}**
 
 Confidence: **{weakest['confidence']}/5**
-
-I'd focus on understanding this topic first,
-then use practice questions to check yourself.
 """
 
     if (
@@ -946,15 +799,13 @@ then use practice questions to check yourself.
         ).days
 
         return f"""
-### 📅 Your most urgent exam
+### 📅 Your most urgent topic
 
 **{closest['subject']} — {closest['topic']}**
 
-Exam date:
-**{closest['exam_date'].strftime('%d %B %Y')}**
+Exam: **{closest['exam_date'].strftime('%d %B %Y')}**
 
-Days remaining:
-**{max(days, 0)}**
+Days remaining: **{max(days, 0)}**
 """
 
     if (
@@ -975,51 +826,25 @@ Days remaining:
         )
 
         return f"""
-### 📈 {name}'s progress
+### 📈 Your progress
 
-Completed:
-**{completed}**
+Completed: **{completed}**
 
-Partially completed:
-**{partial}**
+Partially completed: **{partial}**
 
-RV is using this information to adjust your
-future priorities.
+RV is using your progress to adapt your plan.
 """
-
-    if (
-        "priority" in q
-        or "important" in q
-        or "focus" in q
-    ):
-
-        response = "### 🎯 Your current priorities\n\n"
-
-        for topic in ranked[:5]:
-
-            response += (
-                f"**{get_priority(calculate_score(topic))}** — "
-                f"{topic['subject']} — "
-                f"{topic['topic']}\n\n"
-            )
-
-        return response
 
     return f"""
 ### ✦ Hey {name}!
 
-You can ask me things like:
+I'd recommend starting with:
 
-• What should I study today?
-• What's my weakest topic?
-• What's my toughest exam?
-• What needs review?
-• How do I catch up?
-• How is my progress?
-• What should I focus on?
-• Which subject needs attention?
-• How confident am I?
-• What should I study first?
+**{ranked[0]['subject']} — {ranked[0]['topic']}**
+
+Priority: **{priority(score_topic(ranked[0]))}**
+
+Try a focused 40–50 minute session.
 """
 
 
@@ -1041,25 +866,107 @@ st.markdown(
 
 
 # ============================================================
-# FIRST-TIME PROFILE
+# SLIDE 1 — NAME
 # ============================================================
 
-if not st.session_state.profile:
+if st.session_state.setup_step == 1:
 
     st.header("👋 Welcome to RV")
 
     st.write(
-        "Let's set up your personal study planner."
+        "First, tell RV your full name."
     )
 
     st.text_input(
-        "What's your full name?",
+        "Full name",
         placeholder="Enter your full name",
-        key="full_name_input"
+        key="name_setup"
     )
 
+    if st.button(
+        "Continue →",
+        type="primary",
+        use_container_width=True
+    ):
+
+        if st.session_state.name_setup.strip():
+
+            st.session_state.student_name = (
+                st.session_state.name_setup.strip()
+            )
+
+            existing = find_profile(
+                st.session_state.student_name
+            )
+
+            if existing:
+
+                st.session_state.profile = existing
+
+                st.session_state.background = (
+                    existing.get(
+                        "background",
+                        "White"
+                    )
+                )
+
+                try:
+
+                    st.session_state.start_time = (
+                        datetime.strptime(
+                            existing.get(
+                                "start_time",
+                                "04:00 PM"
+                            ),
+                            "%I:%M %p"
+                        ).time()
+                    )
+
+                except Exception:
+                    pass
+
+                st.session_state.current_day = (
+                    existing.get(
+                        "current_day",
+                        1
+                    )
+                    or 1
+                )
+
+                load_topics()
+                load_progress()
+
+            st.session_state.setup_step = 2
+
+            st.rerun()
+
+        else:
+
+            st.warning(
+                "Please enter your full name."
+            )
+
+    st.stop()
+
+
+# ============================================================
+# SLIDE 2 — PERSONALIZATION
+# ============================================================
+
+if st.session_state.setup_step == 2:
+
+    st.header(
+        f"✨ Welcome, {st.session_state.student_name}"
+    )
+
+    st.write(
+        "Now let's personalize your RV."
+    )
+
+    st.subheader("🎨 Background")
+
     st.selectbox(
-        "🎨 Background",
+        "Choose your background",
         [
             "White",
             "Pink",
@@ -1072,16 +979,24 @@ if not st.session_state.profile:
         key="background"
     )
 
+    st.subheader("🕐 Study start time")
+
     st.time_input(
-        "🕐 What time do you usually start studying?",
-        value=datetime.strptime(
-            "04:00 PM",
-            "%I:%M %p"
-        ).time(),
-        key="start_time"
+        "When do you usually start studying?",
+        value=st.session_state.start_time,
+        key="setup_start_time"
     )
 
-    st.subheader("☕ Break settings")
+    st.session_state.start_time = (
+        st.session_state.setup_start_time
+    )
+
+    st.caption(
+        "Times are shown in 12-hour format, "
+        "such as 4:00 PM or 1:00 AM."
+    )
+
+    st.subheader("☕ Breaks")
 
     st.radio(
         "How should RV handle your breaks?",
@@ -1103,267 +1018,114 @@ if not st.session_state.profile:
             key="custom_break_minutes"
         )
 
+    else:
+
+        st.caption(
+            "RV will adjust break length based "
+            "on how long you study."
+        )
+
     if st.button(
-        "Continue →",
+        "Save & continue →",
         type="primary",
         use_container_width=True
     ):
 
-        save_profile()
+        save_profile_to_database()
+
+        st.session_state.setup_step = 3
+
+        st.rerun()
 
     st.stop()
 
 
 # ============================================================
-# SIDEBAR
+# SLIDE 3 — STUDY LIBRARY
 # ============================================================
 
-with st.sidebar:
+if st.session_state.setup_step == 3:
 
-    st.header("⚙️ Personalize RV")
+    st.header("📚 Build your study library")
 
     st.write(
-        f"👤 **{st.session_state.profile['name']}**"
+        "Add one subject and topic at a time."
     )
 
-    st.divider()
+    if st.session_state.topics:
 
-    background = st.selectbox(
-        "🎨 Background",
-        [
-            "White",
-            "Pink",
-            "Blue",
-            "Green",
-            "Yellow",
-            "Orange",
-            "Black"
-        ],
-        index=[
-            "White",
-            "Pink",
-            "Blue",
-            "Green",
-            "Yellow",
-            "Orange",
-            "Black"
-        ].index(
-            st.session_state.background
+        st.success(
+            f"{len(st.session_state.topics)} "
+            "topic(s) saved ✦"
         )
+
+    st.subheader(
+        "Add a subject + topic"
     )
 
-    if background != st.session_state.background:
-
-        st.session_state.background = background
-
-        (
-            supabase
-            .table("rv_profiles")
-            .update({
-                "background": background
-            })
-            .eq(
-                "id",
-                st.session_state.profile["id"]
-            )
-            .execute()
-        )
-
-        st.rerun()
-
-    st.divider()
-
-    st.header("☕ Break settings")
-
-    break_mode = st.radio(
-        "Break mode",
-        [
-            "Automatic",
-            "Custom"
-        ],
-        index=(
-            0
-            if st.session_state.break_mode
-            == "Automatic"
-            else 1
-        )
-    )
-
-    if break_mode != st.session_state.break_mode:
-
-        st.session_state.break_mode = break_mode
-
-    if break_mode == "Custom":
-
-        custom_break = st.number_input(
-            "Break length (minutes)",
-            min_value=5,
-            max_value=30,
-            value=st.session_state.custom_break_minutes,
-            step=5
-        )
-
-        st.session_state.custom_break_minutes = (
-            custom_break
-        )
-
-    else:
-
-        st.caption(
-            "RV automatically adjusts breaks "
-            "based on your total study time."
-        )
-
-    st.divider()
-
-    number_of_days = st.number_input(
-        "📅 Days to plan",
-        min_value=1,
-        max_value=30,
-        value=7
-    )
-
-
-# ============================================================
-# SAVE PROFILE SETTINGS
-# ============================================================
-
-try:
-
-    (
-        supabase
-        .table("rv_profiles")
-        .update({
-
-            "background":
-                st.session_state.background,
-
-            "start_time":
-                st.session_state.start_time.strftime(
-                    "%I:%M %p"
-                ),
-
-            "break_mode":
-                st.session_state.break_mode.lower(),
-
-            "custom_break_minutes":
-                st.session_state.custom_break_minutes
-
-        })
-        .eq(
-            "id",
-            st.session_state.profile["id"]
-        )
-        .execute()
-    )
-
-except Exception:
-
-    pass
-
-
-# ============================================================
-# BUILD STUDY LIBRARY
-# ============================================================
-
-st.header("📚 Build your study library")
-
-if st.session_state.show_topic_form:
-
-    st.subheader("Add a subject + topic")
-
-    st.text_input(
+    subject = st.text_input(
         "Subject",
         placeholder="e.g. Biology",
-        key="subject_input"
+        key=f"subject_{st.session_state.topic_form_number}"
     )
 
-    st.text_input(
+    topic_name = st.text_input(
         "Topic",
         placeholder="e.g. Genetics",
-        key="topic_input"
+        key=f"topic_{st.session_state.topic_form_number}"
     )
 
-    st.slider(
+    confidence = st.slider(
         "🧠 Confidence",
         1,
         5,
         3,
-        key="topic_confidence"
+        key=f"confidence_{st.session_state.topic_form_number}"
     )
 
-    st.date_input(
+    exam_date = st.date_input(
         "📅 Exam date",
         min_value=date.today(),
         value=date.today() + timedelta(days=30),
-        key="topic_exam_date"
+        key=f"exam_{st.session_state.topic_form_number}"
     )
 
     if st.button(
-        "➕ Save subject & topic",
+        "➕ Add topic",
         type="primary",
         use_container_width=True
     ):
 
-        save_topic()
+        if subject.strip() and topic_name.strip():
 
-
-# ============================================================
-# ADD ANOTHER TOPIC
-# ============================================================
-
-if not st.session_state.show_topic_form:
-
-    st.success(
-        "Subject and topic saved! ✦"
-    )
-
-    st.subheader(
-        "Want to add another subject or topic?"
-    )
-
-    if st.button(
-        "➕ Add another subject + topic",
-        use_container_width=True
-    ):
-
-        st.session_state.show_topic_form = True
-
-        st.rerun()
-
-
-# ============================================================
-# TOPICS
-# ============================================================
-
-if st.session_state.topics:
-
-    st.divider()
-
-    st.header("🧠 Your study library")
-
-    for topic in st.session_state.topics:
-
-        priority = get_priority(
-            calculate_score(topic)
-        )
-
-        days_left = 0
-
-        if topic.get("exam_date"):
-
-            days_left = (
-                topic["exam_date"]
-                - date.today()
-            ).days
-
-        with st.container(border=True):
-
-            col1, col2, col3 = st.columns(
-                [3, 2, 1]
+            add_topic(
+                subject.strip(),
+                topic_name.strip(),
+                confidence,
+                exam_date
             )
 
-            with col1:
+            st.session_state.topic_form_number += 1
+
+            st.rerun()
+
+        else:
+
+            st.warning(
+                "Please enter both a subject and topic."
+            )
+
+    if st.session_state.topics:
+
+        st.divider()
+
+        st.subheader(
+            "📖 Your saved topics"
+        )
+
+        for topic in st.session_state.topics:
+
+            with st.container(border=True):
 
                 st.write(
                     f"**{topic['subject']}**"
@@ -1373,100 +1135,176 @@ if st.session_state.topics:
                     f"📚 {topic['topic']}"
                 )
 
-            with col2:
-
                 st.write(
                     f"Confidence: "
                     f"{topic['confidence']}/5"
                 )
 
                 st.write(
-                    f"📅 {max(days_left, 0)} days"
+                    f"Priority: "
+                    f"{priority(score_topic(topic))}"
                 )
 
-            with col3:
+        st.divider()
 
-                st.write(
-                    f"**{priority}**"
-                )
+        if st.button(
+            "✨ Continue to my planner",
+            type="primary",
+            use_container_width=True
+        ):
 
-                if st.button(
-                    "🗑️ Remove",
-                    key=f"remove_{topic['id']}"
-                ):
+            st.session_state.setup_step = 4
 
-                    delete_topic(
-                        topic["id"]
-                    )
+            st.rerun()
+
+    st.stop()
 
 
 # ============================================================
-# AVAILABILITY
+# MAIN APP
 # ============================================================
 
-if st.session_state.topics:
+st.sidebar.header("⚙️ RV Settings")
 
-    st.divider()
+st.sidebar.write(
+    f"👤 {st.session_state.student_name}"
+)
 
-    st.header("⏰ Your availability")
+st.sidebar.divider()
 
-    st.time_input(
-        "🕐 Study start time",
-        value=st.session_state.start_time,
-        key="plan_start_time"
+background = st.sidebar.selectbox(
+    "🎨 Background",
+    [
+        "White",
+        "Pink",
+        "Blue",
+        "Green",
+        "Yellow",
+        "Orange",
+        "Black"
+    ],
+    index=[
+        "White",
+        "Pink",
+        "Blue",
+        "Green",
+        "Yellow",
+        "Orange",
+        "Black"
+    ].index(
+        st.session_state.background
+    )
+)
+
+if background != st.session_state.background:
+
+    st.session_state.background = background
+
+    save_profile_to_database()
+
+    st.rerun()
+
+
+st.sidebar.divider()
+
+st.sidebar.subheader("☕ Break settings")
+
+st.sidebar.radio(
+    "Break mode",
+    [
+        "Automatic",
+        "Custom"
+    ],
+    key="main_break_mode"
+)
+
+st.session_state.break_mode = (
+    st.session_state.main_break_mode
+)
+
+if st.session_state.break_mode == "Custom":
+
+    st.sidebar.number_input(
+        "Break length",
+        min_value=5,
+        max_value=30,
+        value=10,
+        step=5,
+        key="main_custom_break"
     )
 
-    start_minutes = time_to_minutes(
-        st.session_state.plan_start_time
+    st.session_state.custom_break_minutes = (
+        st.session_state.main_custom_break
     )
 
-    daily_minutes = []
 
-    for day in range(
-        number_of_days
-    ):
+st.sidebar.divider()
 
-        minutes = st.number_input(
-            f"Day {day + 1} — study time",
-            min_value=25,
-            max_value=600,
-            value=60,
-            step=5,
-            key=f"study_minutes_{day}"
-        )
+st.sidebar.subheader(
+    "🕐 Study start time"
+)
 
-        daily_minutes.append(
-            minutes
-        )
+st.sidebar.time_input(
+    "Start time",
+    value=st.session_state.start_time,
+    key="main_start_time"
+)
 
-        st.caption(
-            "RV will automatically adjust your breaks."
-        )
+st.session_state.start_time = (
+    st.session_state.main_start_time
+)
 
 
 # ============================================================
-# GENERATE PLAN
+# PLANNER
 # ============================================================
 
-if st.session_state.topics:
+st.header(
+    f"✨ {st.session_state.student_name}'s Planner"
+)
 
-    st.divider()
+st.subheader("⏰ Daily study time")
 
-    if st.button(
-        "✨ Generate my RV plan",
-        type="primary",
-        use_container_width=True
-    ):
+number_of_days = st.number_input(
+    "Days to plan",
+    min_value=1,
+    max_value=30,
+    value=7
+)
 
-        st.session_state.current_plan = build_plan(
-            st.session_state.topics,
-            daily_minutes,
-            start_minutes
+daily_minutes = []
+
+for day in range(number_of_days):
+
+    minutes = st.number_input(
+        f"Day {day + 1}",
+        min_value=25,
+        max_value=600,
+        value=60,
+        step=5,
+        key=f"daily_{day}"
+    )
+
+    daily_minutes.append(minutes)
+
+
+if st.button(
+    "✨ Generate RV Plan",
+    type="primary",
+    use_container_width=True
+):
+
+    st.session_state.current_plan = build_plan(
+        st.session_state.topics,
+        daily_minutes,
+        time_to_minutes(
+            st.session_state.start_time
         )
+    )
 
-        st.session_state.plan_generated = True
+    st.session_state.plan_generated = True
 
-        st.rerun()
+    st.rerun()
 
 
 # ============================================================
@@ -1477,11 +1315,7 @@ if st.session_state.plan_generated:
 
     st.divider()
 
-    name = st.session_state.profile["name"]
-
-    st.header(
-        f"✨ {name}'s RV plan"
-    )
+    st.header("📅 Your Study Plan")
 
     for day in st.session_state.current_plan:
 
@@ -1489,15 +1323,9 @@ if st.session_state.plan_generated:
             f"Day {day['day']}"
         )
 
-        current_time = start_minutes
-
-        if not day["sessions"]:
-
-            st.info(
-                "No study scheduled for this day."
-            )
-
-            continue
+        current_time = time_to_minutes(
+            st.session_state.start_time
+        )
 
         for index, session in enumerate(
             day["sessions"]
@@ -1518,7 +1346,7 @@ if st.session_state.plan_generated:
 
 📚 **{session['subject']} — {session['topic']}**
 
-🎯 **Priority: {session['priority']}**
+🎯 Priority: **{session['priority']}**
 
 ⏱️ {session['minutes']} minutes
 """
@@ -1530,111 +1358,79 @@ if st.session_state.plan_generated:
                 day["sessions"]
             ) - 1:
 
-                break_minutes = calculate_break(
-                    daily_minutes[day["day"] - 1]
+                break_minutes = get_break_minutes(
+                    daily_minutes[
+                        day["day"] - 1
+                    ]
                 )
-
-                current_time += break_minutes
 
                 st.caption(
                     f"☕ {break_minutes}-minute break"
                 )
 
+                current_time += break_minutes
+
 
 # ============================================================
-# TODAY'S PROGRESS
+# PROGRESS
 # ============================================================
 
-if st.session_state.topics:
+st.divider()
 
-    st.divider()
+st.header(
+    f"✅ Day {st.session_state.current_day}'s Progress"
+)
 
-    current_day = (
-        st.session_state.current_day
-    )
+st.write(
+    "Update RV after you've studied."
+)
 
-    name = st.session_state.profile["name"]
+for topic in st.session_state.topics:
 
-    st.header(
-        f"✅ Day {current_day}'s Progress"
-    )
+    already_saved = any(
 
-    st.write(
-        f"How did your studying go today, {name}?"
-    )
+        x["topic_id"] == topic["id"]
 
-    for topic in st.session_state.topics:
-
-        existing_today = [
-
-            x
-
-            for x in st.session_state.progress_history
-
-            if x["topic_id"] == topic["id"]
-
-            and x["day_number"] == current_day
-
-        ]
-
-        if existing_today:
-
-            continue
-
-        st.write(
-            f"**{topic['subject']} — "
-            f"{topic['topic']}**"
-        )
-
-        result = st.selectbox(
-            "Result",
-            [
-                "Not studied",
-                "Partially completed",
-                "Completed"
-            ],
-            key=f"progress_{topic['id']}"
-        )
-
-        if st.button(
-            "Save progress",
-            key=f"save_progress_{topic['id']}"
-        ):
-
-            save_progress(
-                topic,
-                result
-            )
-
-
-    # Check if every topic has progress
-
-    completed_today = [
-
-        x
+        and x["day_number"]
+        == st.session_state.current_day
 
         for x in st.session_state.progress_history
 
-        if x["day_number"] == current_day
+    )
 
-    ]
+    if already_saved:
+        continue
 
-    if completed_today:
+    st.write(
+        f"**{topic['subject']} — "
+        f"{topic['topic']}**"
+    )
 
-        st.success(
-            f"Day {current_day}'s progress is saved! ✦"
+    result = st.selectbox(
+        "How did it go?",
+        [
+            "Not studied",
+            "Partially completed",
+            "Completed"
+        ],
+        key=f"result_{topic['id']}"
+    )
+
+    if st.button(
+        "Save",
+        key=f"progress_button_{topic['id']}"
+    ):
+
+        save_progress(
+            topic,
+            result
         )
 
-        if st.button(
-            f"Move to Day {current_day + 1} →",
-            use_container_width=True
-        ):
-
-            complete_day()
+        st.rerun()
 
 
 # ============================================================
-# PROGRESS HISTORY
+# HISTORY
 # ============================================================
 
 if st.session_state.progress_history:
@@ -1643,27 +1439,24 @@ if st.session_state.progress_history:
 
     st.header("📈 Previous Progress")
 
-    history_days = sorted(
-
+    days = sorted(
         set(
             x["day_number"]
             for x in st.session_state.progress_history
         ),
-
         reverse=True
-
     )
 
     tabs = st.tabs(
         [
             f"Day {day}"
-            for day in history_days
+            for day in days
         ]
     )
 
     for tab, day in zip(
         tabs,
-        history_days
+        days
     ):
 
         with tab:
@@ -1680,20 +1473,13 @@ if st.session_state.progress_history:
 
             for entry in entries:
 
-                if entry["result"] == "Completed":
+                icon = "⚪"
 
+                if entry["result"] == "Completed":
                     icon = "✅"
 
-                elif (
-                    entry["result"]
-                    == "Partially completed"
-                ):
-
+                elif entry["result"] == "Partially completed":
                     icon = "🟡"
-
-                else:
-
-                    icon = "⚪"
 
                 topic_name = next(
 
@@ -1720,84 +1506,57 @@ if st.session_state.progress_history:
 # ASK RV
 # ============================================================
 
-if st.session_state.topics:
+st.divider()
 
-    st.divider()
+st.header("🤖 Ask RV")
 
-    st.header("🤖 Ask RV")
+questions = [
 
-    st.write(
-        "Choose a question or type your own."
-    )
+    "What should I study today?",
 
-    quick_questions = [
+    "What's my weakest topic?",
 
-        "What should I study today?",
+    "What's my toughest exam?",
 
-        "What's my weakest topic?",
+    "What should I study first?",
 
-        "What's my toughest exam?",
+    "How is my progress?",
 
-        "What should I study first?",
+    "What should I focus on?"
 
-        "What needs review?",
+]
 
-        "How do I catch up?",
+cols = st.columns(2)
 
-        "How is my progress?",
+for i, q in enumerate(questions):
 
-        "What should I focus on?",
+    with cols[i % 2]:
 
-        "Which subject needs attention?",
+        if st.button(
+            q,
+            key=f"ask_{i}",
+            use_container_width=True
+        ):
 
-        "How confident am I?"
-
-    ]
-
-    columns = st.columns(2)
-
-    for index, question in enumerate(
-        quick_questions
-    ):
-
-        with columns[index % 2]:
-
-            if st.button(
-                question,
-                key=f"quick_{index}",
-                use_container_width=True
-            ):
-
-                st.session_state.rv_question = question
-
-                st.rerun()
+            st.session_state.rv_question = q
 
 
-    question = st.text_area(
-        "Your question",
-        value=st.session_state.rv_question,
-        key="rv_question_box",
-        placeholder="Ask RV anything about your study plan..."
-    )
+question = st.text_area(
+    "Your question",
+    value=st.session_state.rv_question,
+    placeholder="Ask RV anything..."
+)
 
-    if st.button(
-        "Ask RV ✦",
-        use_container_width=True
-    ):
+if st.button(
+    "Ask RV ✦",
+    use_container_width=True
+):
 
-        if question.strip():
+    if question.strip():
 
-            answer = local_rv_coach(
-                question
-            )
-
-            st.markdown(answer)
-
-        else:
-
-            st.warning(
-                "Choose a question or type one first."
-            )
+        st.markdown(
+            ask_rv(question)
+        )
 
 
 # ============================================================
